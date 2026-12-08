@@ -194,7 +194,7 @@
 
   function addRemoval(date, duration, opts) {
     duration = Math.floor(duration);
-    if (!Number.isFinite(duration) || duration <= 0) {
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 1440) {
       throw new Error('Invalid input. Enter a whole number of minutes.');
     }
     opts = opts || {};
@@ -242,7 +242,7 @@
       id: newId(),
       date,
       tray,
-      eventNumber: existing.length + 1,
+      eventNumber: existing.reduce((m, e) => Math.max(m, e.eventNumber || 0), 0) + 1,
       duration,
       startTs,
       endTs,
@@ -266,6 +266,7 @@
     if (todays.length === 0) return null;
     const last = todays[todays.length - 1];
     state.events = state.events.filter(e => e.id !== last.id);
+    todays.slice(0, -1).forEach((e, i) => { e.eventNumber = i + 1; });
     save(state);
     emit();
     return last;
@@ -273,7 +274,7 @@
 
   function editRemoval(id, newDuration) {
     newDuration = Math.floor(newDuration);
-    if (!Number.isFinite(newDuration) || newDuration <= 0) {
+    if (!Number.isFinite(newDuration) || newDuration <= 0 || newDuration > 1440) {
       throw new Error('Invalid input. Enter a whole number of minutes.');
     }
     const ev = state.events.find(e => e.id === id);
@@ -297,8 +298,12 @@
 
   function deleteRemoval(id) {
     const before = state.events.length;
+    const victim = state.events.find(e => e.id === id);
     state.events = state.events.filter(e => e.id !== id);
     if (state.events.length !== before) {
+      // Keep per-day numbering contiguous (1..n) so a later add can't
+      // collide with a surviving event.
+      eventsForDate(victim.date).forEach((e, i) => { e.eventNumber = i + 1; });
       save(state);
       emit();
       return true;
@@ -400,14 +405,39 @@
     return active;
   }
 
-  // Local noon epoch ms for a given day key, plus optional offset.
-  // Backfilled events use this as a sensible default when the user
-  // doesn't provide an approximate time.
-  function nowOnDay(dateKey, offsetMinutes) {
+  // Epoch ms for wall-clock time hh:mm on `dateKey` in the configured
+  // timezone (state.settings.timezone). Everything the app displays goes
+  // through that timezone, so timestamps must be built in it too —
+  // building them in the device's zone shifts every backfilled time
+  // whenever the device zone differs from the setting.
+  function zonedTs(dateKey, hh, mm) {
     const [y, m, d] = dateKey.split('-').map(Number);
-    const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
-    if (offsetMinutes) dt.setMinutes(dt.getMinutes() + offsetMinutes);
-    return dt.getTime();
+    const tz = state.settings.timezone || 'Asia/Kolkata';
+    const wall = Date.UTC(y, m - 1, d, hh, mm, 0, 0);
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric',
+        day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+      });
+      const offsetAt = (ts) => {
+        const p = {};
+        for (const part of fmt.formatToParts(new Date(ts))) p[part.type] = Number(part.value);
+        return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - ts;
+      };
+      // Two passes settle the offset across a DST boundary.
+      let ts = wall - offsetAt(wall);
+      ts = wall - offsetAt(ts);
+      return ts;
+    } catch (err) {
+      return new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+    }
+  }
+
+  // Noon (configured timezone) for a given day key, plus optional
+  // minute offset. Backfilled events use this as a sensible default when
+  // the user doesn't provide an approximate time.
+  function nowOnDay(dateKey, offsetMinutes) {
+    return zonedTs(dateKey, 12, 0) + (offsetMinutes || 0) * 60_000;
   }
 
   function daysBetween(a, b) {
@@ -510,7 +540,8 @@
       const durations = evts.map(x => x.duration);
       const total = durations.reduce((a, b) => a + b, 0);
       const worn = 1440 - total;
-      const status = R.classifyDay(evts).status;
+      const status = R.classifyDayWithSoftening(
+        evts, historyEventsExcludingToday(d, 7), d).status;
       evts.forEach((e, i) => {
         lines.push([d, e.tray, e.eventNumber, e.duration, total, worn, evts.length, status].join(','));
       });
@@ -523,6 +554,13 @@
     if (!parsed || !Array.isArray(parsed.events)) {
       throw new Error('Invalid file: missing events[]');
     }
+    const validDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    parsed.events.forEach((e, i) => {
+      const dur = e && Math.floor(e.duration);
+      if (!e || !validDate(e.date) || !Number.isFinite(dur) || dur <= 0 || dur > 1440) {
+        throw new Error('Invalid file: event ' + (i + 1) + ' has a bad date or duration');
+      }
+    });
     state = emptyState();
     state.events = parsed.events.map(e => ({
       id: e.id || newId(),
@@ -539,6 +577,10 @@
     if (parsed.settings) {
       state.settings = Object.assign(defaultSettings(), parsed.settings);
     }
+    if (!state.settings.trayStarts || typeof state.settings.trayStarts !== 'object') {
+      state.settings.trayStarts = {};
+    }
+    backfillTrayStarts(state);
     if (parsed.timer) {
       state.timer = parsed.timer;
     }
@@ -562,7 +604,7 @@
     todayKey,
     eventsForDate, allDatesSorted,
     historyEventsExcludingToday,
-    trayForDate, nowOnDay,
+    trayForDate, nowOnDay, zonedTs,
     addRemoval, undoLastRemoval, editRemoval, deleteRemoval,
     updateSettings, setTrayStartDate, clearAll,
     traySchedule, trayStartsKnown,

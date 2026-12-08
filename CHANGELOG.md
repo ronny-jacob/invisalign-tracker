@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-08
+
+### Fixed
+
+- **Event numbers could collide.** `addRemoval` numbered new events `count + 1` and deletes never renumbered, so deleting an early event and adding another produced `[2, 3, 3]`. New events now take `max + 1`, and delete/undo renumber the day to a contiguous `1..n`.
+- **Stopping the timer in its first minute lost it.** `logTimerResult` cleared the timer before logging, and a 0-minute log throws, so the timer vanished with an uncaught error. Under a minute is now dropped with a "Under a minute — not logged." toast, and the timer is only cleared after the log succeeds (a failed log keeps it running and shows the error).
+- **Backfilled times shifted when the device zone differed from the Timezone setting.** Noon defaults and the optional "Approximate time" were built in the device's zone but displayed in the configured zone (noon on a Los Angeles device with Asia/Kolkata set showed as 01:30). They are now built in the configured zone via `Store.zonedTs`, DST-aware.
+- **CSV export status ignored the one-off 41–60 min softening**, so it said FAILURE for days the app shows as Imperfect. It now uses `classifyDayWithSoftening`.
+- **JSON import accepted garbage.** Events with a bad date or non-numeric duration were stored as `null`/`NaN`, and `trayStarts: null` could crash later adds. Import now validates every event before touching existing data (a failed import leaves it intact), repairs `trayStarts`, and backfills tray starts.
+- **Days with no removals couldn't be backfilled.** History only lists days that already have events, and v1.7.1 moved "Add" into Day Detail, so an empty day had no way in. History now has a "Missed a day? Add it" date picker (today and earlier; future dates are ignored) that opens Day Detail for that date, where the existing empty-state "Add removal" button works.
+- **Durations over 1440 minutes** (longer than a day) are now rejected on add and edit.
+
+### Tests
+
+- New `store-tests.js` (10 tests, plain Node, no browser): `node store-tests.js`. Run it under other device zones to cover the timezone cases, e.g. `TZ=America/Los_Angeles node store-tests.js`.
+
+### Known, not changed
+
+- The Today "next removal" card ignores softening: after a softened one-off 41–60 min removal the day is Imperfect, but the card says "No safe next removal" because the planner uses the unsoftened rules.
+- Insights "Last 7 / 30 days" are the last 7 / 30 *tracked* days, not calendar days, so gaps make the label inaccurate.
+
 ## [1.8.0] - 2026-10-07
 
 ### Added

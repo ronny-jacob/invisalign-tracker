@@ -24,6 +24,7 @@ python3 -m http.server 8765
 | `store.js` | localStorage-backed raw events + settings |
 | `app.js` | UI, routing, sheet management |
 | `tests.html` | Browser UI for running rules-engine acceptance tests |
+| `store-tests.js` | 10 Node regression tests for the store (event numbering, import, CSV, timezone) |
 | `rules-tests.js` | 75 deterministic test cases (every §11 example + every §41 acceptance test + edge cases) |
 | `manifest.webmanifest` | PWA install metadata |
 | `icon-*.svg` | App icons |
@@ -91,6 +92,9 @@ node -e "global.window=globalThis; \
   require('./rules-tests.js'); \
   const {pass,fail}=window.RulesTests.runAll(); \
   console.log(pass,'passed,',fail,'failed');"
+
+# Store regression tests (plain Node)
+node store-tests.js
 
 # Open tests.html in a browser for the visual runner.
 ```

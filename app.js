@@ -592,6 +592,10 @@
    * ============================================================ */
 
   function renderHistory() {
+    // Days with no removals have no row below, so this picker is the only
+    // way to reach (and backfill) a day that has nothing logged yet.
+    const picker = $('#historyAddDay');
+    if (picker) { picker.max = Store.todayKey(); picker.value = ''; }
     const list = $('#historyList');
     list.innerHTML = '';
 
@@ -1477,12 +1481,28 @@
   }
 
   function logTimerResult(t, minutes) {
+    // Under a minute can't be stored (whole minutes, > 0). Drop the timer
+    // with a message instead of throwing out of the click handler.
+    if (minutes < 1) {
+      Store.discardTimer();
+      renderToday();
+      stopTimerTick();
+      showToast('Under a minute — not logged.');
+      return;
+    }
     // Log under today's date with the exact startTs/endTs we recorded.
+    // Log first, then clear the timer, so a failed log can't lose it.
+    let ev;
+    try {
+      ev = Store.addRemoval(Store.todayKey(), minutes, {
+        startTs: t.startedAt,
+        endTs: Date.now(),
+      });
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
     Store.stopTimer();
-    const ev = Store.addRemoval(Store.todayKey(), minutes, {
-      startTs: t.startedAt,
-      endTs: Date.now(),
-    });
     renderToday();
     stopTimerTick();
     showToast(`Logged ${minutes} min · ${formatRelative(ev.createdTs)}`, 'Undo', () => {
@@ -1945,6 +1965,13 @@
     // Tabs
     $$('.tab').forEach(t => t.addEventListener('click', () => go(t.dataset.screen)));
 
+    // History: open any past/today date, including empty ones
+    $('#historyAddDay').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > Store.todayKey()) return;
+      go('day', { dayKey: v });
+    });
+
     // Today add button
     $('#addBtn').addEventListener('click', () => openAddSheet());
 
@@ -1991,8 +2018,7 @@
             const hh = Number(m[1]);
             const mm = Number(m[2]);
             if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-              const [y, mo, d] = dayKey.split('-').map(Number);
-              opts.startTs = new Date(y, mo - 1, d, hh, mm, 0, 0).getTime();
+              opts.startTs = Store.zonedTs(dayKey, hh, mm);
             }
           }
         }

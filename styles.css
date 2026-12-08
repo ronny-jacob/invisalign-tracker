@@ -606,6 +606,16 @@ body.sheet-open { overflow: hidden; }
 
 /* ---------- History list ---------- */
 
+.history-add-day {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 16px; margin-bottom: 12px;
+  background: var(--bg-elev, var(--bg-elev-2)); border: 1px dashed var(--separator);
+  border-radius: 12px; font-size: 14px; color: var(--accent);
+}
+.history-add-day input[type="date"] {
+  background: var(--bg-elev-2); border: 1px solid var(--separator);
+  border-radius: 8px; padding: 6px 10px; font: inherit; color: var(--fg);
+}
 .history-list { display: flex; flex-direction: column; gap: 8px; }
 .history-row {
   display: grid;
